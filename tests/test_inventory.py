@@ -217,3 +217,81 @@ class InventoryTests(unittest.TestCase):
         self.assertNotIn("inputs/", html)
         self.assertNotIn("Image0", html)
         self.assertNotIn("<script", html)
+
+    def test_unsupported_single_plane_z_is_unknown_even_without_labels(self):
+        normal = self.path.with_name("no-z.ome.tif")
+        write_ome(normal, ome_xml([plane(0, 0)]), count=1)
+        self.assertEqual(self.cli(normal, normal)[0], 0)
+        self.assertIn("Z: not applicable", self.cli(normal, normal)[1])
+        for declaration in (
+            'PhysicalSizeZ="12" PhysicalSizeZUnit="pixel"',
+            'PhysicalSizeZ="12" PhysicalSizeZUnit="reference frame"',
+            'PhysicalSizeZUnit="private-unit"',
+        ):
+            image = plane(0, 0).replace(SIZE, f"{SIZE} {declaration}")
+            write_ome(self.path, ome_xml([image]), count=1)
+            for pair in ((self.path, normal), (normal, self.path)):
+                code, raw, _ = self.cli(*pair, "--format", "json")
+                self.assertEqual(code, 2)
+                z = json.loads(raw)["pairs"][0]["comparison"]["axes"][2]
+                self.assertEqual((z["status"], z["required"]), ("unknown", True))
+                for fmt in ("text", "html"):
+                    for flags in ((), ("--hide-labels",)):
+                        code, out, _ = self.cli(*pair, "--format", fmt, *flags)
+                        self.assertEqual(code, 2)
+                        self.assertNotIn("not applicable", out)
+                        self.assertNotIn("Not recorded", out)
+                        self.assertIn("Z: unknown" if fmt == "text" else ">unknown</span>", out)
+                        if flags:
+                            self.assertNotIn("private-unit", out)
+
+    def test_oversized_receipt_is_refused_without_writing_then_can_retry(self):
+        label = "example " * 2700
+        image = plane(0, 0).replace('Name="Series 0"', f'Name="{label}"')
+        write_ome(self.path, ome_xml([image]), count=1)
+        manifest = self.path.with_name("pairs.json")
+        target = self.path.with_name("receipt.json")
+        pair = dict(source=self.path.name, export=self.path.name)
+        manifest.write_text(json.dumps([pair] * 100))
+        args = ("--manifest", manifest, "--format", "json", "--output", target)
+        code, out, err = self.cli(*args)
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("4 MiB", err)
+        self.assertFalse(target.exists())
+        self.assertFalse(list(target.parent.glob(".reticle-*.tmp")))
+        manifest.write_text(json.dumps([pair]))
+        self.assertEqual(self.cli(*args)[0], 0)
+        self.assertEqual(self.cli("--recheck", target)[0], 0)
+        before = target.read_bytes()
+        self.assertEqual(self.cli(*args)[0], 2)
+        self.assertEqual(target.read_bytes(), before)
+        # Even stdout must refuse a receipt that cannot be read back. Count
+        # UTF-8 bytes, including the final newline and non-ASCII units.
+        self.assertLess(len(before.decode()), len(before))
+        with patch("reticle.cli.MAX_RECEIPT_BYTES", len(before) - 1):
+            self.assertEqual(self.cli(*args[:-2])[:2], (2, ""))
+            self.assertEqual(self.cli("--recheck", target)[0], 2)
+        with patch("reticle.cli.MAX_RECEIPT_BYTES", len(before)):
+            self.assertEqual(self.cli(*args[:-2])[:2], (0, before.decode()))
+            self.assertEqual(self.cli("--recheck", target)[0], 0)
+
+    def test_legacy_reused_ifd_diagnostic_replays_only_for_the_real_owner(self):
+        write_ome(self.path, ome_xml([plane(0, 0), plane(1, 0)]), count=1)
+        pair = dict(source=self.path, export=self.path, source_series=0, export_series=0)
+        old = compare_batch([pair])
+        old["receipt_policy"] = "reticle-metadata-2"
+        record = old["pairs"][0]
+        self.assertFalse(record["comparison"]["verified"])
+        expected = "IFD 0 is reused by Image 1"
+        for group in (record["issues"], record["comparison"]["issues"]):
+            collisions = [issue for issue in group if issue["code"] == "duplicate_mapping"]
+            self.assertTrue(collisions)
+            self.assertTrue(all(issue["message"] == expected for issue in collisions))
+        recheck_report(old)
+        for replacement in ("IFD 0 is reused by Image 0", "IFD 8 is reused by Image 1", "other"):
+            altered = json.loads(json.dumps(old).replace(expected, replacement))
+            with self.assertRaisesRegex(ValueError, "pair 1"):
+                recheck_report(altered)
+        record["receipt"]["source"]["sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "snapshot changed"):
+            recheck_report(old)

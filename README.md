@@ -13,7 +13,7 @@ Reticle compares recorded microscopy TIFF calibration before and after export. I
 
 [Review a report with labels omitted](docs/label-free-review.html) · [Reopen the complete worked example](docs/presentation/worked-example.zip) · [Earlier HTML report](docs/presentation/comparison.html) · [JSON receipt](docs/presentation/comparison.json) · [Figure source and limits](docs/presentation/calibration-strip-provenance.md) · [Recheck details](docs/presentation/README.md)
 
-A fresh receipt recheck detects changed input bytes even when metadata still agrees. This binds an inspected snapshot; it does not prove physical calibration or pixel equality. Saved HTML is a local report, so GitHub displays its source. Download and extract the worked example to open it.
+A fresh receipt recheck detects changed input bytes even when metadata still agrees. This binds an inspected snapshot; it does not prove physical calibration or pixel equality. GitHub displays HTML as source. For the **current label-free report**, open [label-free-review.html](docs/label-free-review.html), choose **Download raw file** and open the saved file locally. The **historical ZIP** contains the earlier `comparison.html`. Extract it before opening the report or [replaying that run](#replay-the-historical-example).
 
 Use **`--list-series FILE`** to inspect the available series before selecting one. Recorded names can contain sensitive labels and cannot establish specimen identity. The [original 0.1.0 report](docs/synthetic-comparison.html) and [capture](docs/synthetic-comparison.png) remain historical and unchanged. Current source is `0.1.1.dev0`; the existing setup, series selection, batch and recheck routes follow.
 
@@ -61,7 +61,19 @@ reticle --manifest docs/presentation/pairs.json --format html --hide-labels --ou
 cmp review.html docs/label-free-review.html
 ```
 
-The [earlier worked example](docs/presentation/README.md#reopen-and-recompute) has its own recorded inputs and replay instructions.
+### Replay the historical example
+
+From the extracted [worked example](docs/presentation/worked-example.zip), `python -I -B reopen.py` checks the recorded member hashes and outcomes with the standard library. The optional native recheck compares all six Reticle source files against [recorded hashes](docs/presentation/runtime.json). It requires [commit 7b2ef38b7506aabc01745b3eae68ff035960c1de](https://github.com/nazeeh111/Reticle/tree/7b2ef38b7506aabc01745b3eae68ff035960c1de). The development version number alone cannot select that snapshot.
+
+Use a separate environment for this historical run. The commands below use POSIX paths and require Git for the pinned install.
+
+```sh
+python -m venv .reticle-history
+.reticle-history/bin/python -m pip install "git+https://github.com/nazeeh111/Reticle.git@7b2ef38b7506aabc01745b3eae68ff035960c1de"
+.reticle-history/bin/python -I -B reopen.py --native
+```
+
+Expect recorded statuses `[1, 0, 2]` and a true `nativeFreshComparisonAndFreshReceiptRecheck`. The script compares the bundled TIFFs and rechecks a fresh, local receipt. The stored absolute paths remain historical.
 
 ## Review a mixed batch
 
@@ -104,7 +116,7 @@ Each pair has a verdict: verified agreement, differences found, or agreement can
 - A supported OME scalar numeric pixel type matching each mapped TIFF plane's declared type.
 - Ordinary scalar TIFF X/Y resolution declarations. These are labeled as TIFF resolution rather than independently measured microscope calibration.
 
-Missing calibration is never assumed to be 1 µm/pixel. Z spacing is optional when both selected images are known to have one Z plane and neither declares Z calibration. Unsupported layouts and metadata are reported as unverified, not quietly accepted.
+Missing calibration is never assumed to be 1 µm/pixel. Z spacing is optional when both selected images are known to have one Z plane and neither declares Z calibration. A Z unit that cannot be normalized leaves Z unknown even for a single plane. The comparison combines axis diagnostics, so “Unknown or missing” can mean an unsupported declaration on either side. Inspect each file separately with `--list-series` to locate the issue. Unsupported layouts and metadata are reported as unverified, not quietly accepted.
 
 Reticle is a metadata comparison, not a pixel comparison, image registration tool, calibration procedure, or full OME schema validator. It does not establish acquisition quality, instrument accuracy or scientific validity. See [design and scope](docs/design.md).
 
@@ -128,6 +140,8 @@ The receipt records absolute input paths, so treat reports as potentially sensit
 For byte identity, Reticle copies and hashes each entire input before inspecting its metadata; it does not decode pixels. Each input is limited to 1 GiB, and temporary storage must hold one full input during inspection. A file edited during copying can produce a mixed snapshot: the receipt binds the bytes actually inspected, not a claim that the snapshot existed as an atomic source generation. A later file change is detected on recheck; no protection is claimed against edits after a successful recheck. These checks do not establish pixel equality or physical calibration.
 
 Image and recheck-receipt inputs must be regular files. Reticle opens and checks the actual file descriptor without waiting on pipes, checks the declared file size before reading, and enforces the size limit while reading as well. This admission depends on operating-system nonblocking file-open support; platforms without it refuse the operation. Recheck compares JSON value types as well as values, so changing a boolean to a number does not preserve a receipt.
+
+Comparison JSON is limited to **4 MiB** of UTF-8, including the final newline. Reticle checks the same limit when creating and rechecking a receipt. If a batch exceeds it, exit 2 leaves the destination available. Split the manifest into smaller batches or use text or HTML for presentation.
 
 Batch manifests use the same regular-file admission, with a separate 1 MiB
 limit. Reports are completely written and flushed to an owned sibling stage,

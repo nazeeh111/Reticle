@@ -23,9 +23,19 @@ def pair_status(pair):
     return 0
 
 
-def scale(value):
+def _axis_rows(comparison):
+    # Combined diagnostics identify an axis, not the file that supplied an
+    # invalid declaration. Never turn a conversion failure into definite absence.
+    unresolved = {issue.get("axis") for issue in comparison.get("issues", [])}
+    for axis in comparison["axes"]:
+        missing = "Unknown or missing" if axis["axis"] in unresolved else "Not recorded"
+        status = axis["status"] if axis.get("required", True) else "not applicable"
+        yield axis, status, scale(axis["source"], missing), scale(axis["export"], missing)
+
+
+def scale(value, missing="Not recorded"):
     if value is None:
-        return "Not recorded"
+        return missing
     original = f"{value['value']} {value['unit']}"
     normalized = "" if value["unit"] in ("µm", "μm", "um") else f" ({value['micrometres']} µm)"
     return f"{original}{normalized} · {value['source']}"
@@ -58,8 +68,11 @@ def hide_labels(report):
         if "error" in original:
             item["error"] = "Input error. Check the full local report for details."
         else:
-            issues = [{"code": i["code"], "severity": i["severity"], "message": i["code"]}
-                      for i in original["issues"]]
+            issues = [
+                {"code": i["code"], "severity": i["severity"], "message": i["code"],
+                 "axis": i.get("axis")}
+                for i in original["issues"]
+            ]
             item.update(source_series=original["source_series"], export_series=original["export_series"],
                         comparison={**original["comparison"], "issues": issues}, issues=issues)
         pairs.append(item)
@@ -101,10 +114,8 @@ def text_report(report):
             names = f" · names {left} → {right}"
         lines.append(f"  Series {pair['source_series']} → {pair['export_series']}{names}")
         comparison = pair["comparison"]
-        for axis in comparison["axes"]:
-            lines.append(
-                f"  {axis['axis']}: {axis['status'] if axis.get('required', True) else 'not applicable'} | {scale(axis['source'])} → {scale(axis['export'])}"
-            )
+        for axis, status, source, exported in _axis_rows(comparison):
+            lines.append(f"  {axis['axis']}: {status} | {source} → {exported}")
         for change in comparison["shape_changes"]:
             lines.append(f"  Dimensions: {json.dumps(change, ensure_ascii=False)}")
         if not comparison["verified"]:
@@ -200,9 +211,9 @@ def html_report(report):
             identity = f'<details><summary>Compared file identities</summary><dl>{identities}</dl></details>'
         rows = "".join(
             f'<tr><th scope="row">{e(a["axis"])}<span class="{e(a["status"])}">'
-            f'{e(a["status"] if a.get("required", True) else "not applicable")}</span></th>'
-            f'<td>{e(scale(a["source"]))}</td><td>{e(scale(a["export"]))}</td></tr>'
-            for a in c["axes"]
+            f'{e(status)}</span></th>'
+            f'<td>{e(source)}</td><td>{e(exported)}</td></tr>'
+            for a, status, source, exported in _axis_rows(c)
         )
         notes = "".join(f"<li>{e(i['message'])}</li>" for i in pair["issues"])
         shape = "".join(

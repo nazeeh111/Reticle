@@ -290,9 +290,11 @@ def _ome_series(tiff, root) -> tuple[list[dict], list[dict]]:
     end = owner = 0
     for start, stop, index in sorted(ranges):
         if start < end:
+            # Document order determines who reused the page, even when the
+            # later image sorts first by range. Preserve the receipt wording.
+            message = f"IFD {start} is reused by Image {max(owner, index)}"
             for affected in (owner, index):
-                _append_issue_once(series_list[affected]["issues"], "duplicate_mapping",
-                                   f"IFD {start} is claimed more than once")
+                _append_issue_once(series_list[affected]["issues"], "duplicate_mapping", message)
         if stop > end:
             end, owner = stop, index
     for series in series_list:
@@ -449,6 +451,7 @@ def compare_series(source_series: dict, export_series: dict) -> dict:
         )
         required = (
             axis in "XY"
+            or unresolved
             or source is not None
             or export is not None
             or any(

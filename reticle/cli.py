@@ -13,6 +13,25 @@ from .batch import compare_pair as compare_pair
 from .batch import select_series as select_series
 from .report import hide_labels, html_report, inventory_text, text_report
 
+MAX_RECEIPT_BYTES = 4 * 1024 * 1024
+
+
+def _receipt_json(report):
+    """Stop before publishing any part of a receipt too large to recheck."""
+    encoder = json.JSONEncoder(ensure_ascii=False, indent=2, allow_nan=False)
+    remaining = MAX_RECEIPT_BYTES - 1  # terminal newline
+    chunks = []
+    for chunk in encoder.iterencode(report):
+        remaining -= len(chunk.encode("utf-8"))
+        if remaining < 0:
+            raise ValueError(
+                "JSON receipt exceeds the 4 MiB recheck limit. Split the batch into "
+                "smaller manifests or use text or HTML for presentation."
+            )
+        chunks.append(chunk)
+    chunks.append("\n")
+    return "".join(chunks)
+
 
 def _read_bytes(path, limit, label):
     with open_regular(path, limit, label) as stream:
@@ -30,7 +49,7 @@ def _write_report(path, content):
     try:
         descriptor = os.open(stage, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
         try:
-            stream = os.fdopen(descriptor, "w", encoding="utf-8")
+            stream = os.fdopen(descriptor, "w", encoding="utf-8", newline="\n")
         except BaseException:
             os.close(descriptor)
             raise
@@ -152,7 +171,7 @@ def main(argv=None):
         if args.recheck:
             if comparing or args.list_series or args.output or args.format != "text":
                 parser.error("--recheck cannot be combined with other inputs or output options")
-            receipt_bytes = _read_bytes(args.recheck, 4 * 1024 * 1024, "Receipt")
+            receipt_bytes = _read_bytes(args.recheck, MAX_RECEIPT_BYTES, "Receipt")
             report = _load_json(receipt_bytes)
             recheck_report(report)
             status = exit_status(report)
@@ -224,7 +243,9 @@ def main(argv=None):
                 report = hide_labels(report)
             render = html_report if args.format == "html" else text_report
 
-        if args.format == "json":
+        if args.format == "json" and not args.list_series:
+            content = _receipt_json(report)
+        elif args.format == "json":
             content = json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
         else:
             content = render(report)
