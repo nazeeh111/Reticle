@@ -9,13 +9,13 @@ Reticle compares recorded microscopy TIFF calibration before and after export. I
   <img src="docs/presentation/calibration-strip.png" alt="Actual synthetic TIFF comparison: the same three 8 by 12 sample planes retain every value while recorded Z spacing changes from 1.5 to 3 micrometres. Common relative-Z rulers use zero chosen for illustration; thumbnails do not depict slice thickness. Reticle compares metadata, while the fixture generator separately confirms identical arrays.">
 </picture>
 
-**Same samples, different recorded spacing.** In the new [completed installed-CLI run](docs/presentation/README.md), source and changed export share all 288 synthetic samples. Their declared Z steps differ, so Reticle exits **1**. The separate `0.25 µm → 250 nm` control agrees and exits **0**. An ordinary TIFF loses Z information and has unverified plane mapping; the mixed batch retains all three results and exits **2**.
+**Same samples, different recorded spacing.** In the [recorded installed-CLI run](docs/presentation/README.md), source and changed export share all 288 synthetic samples. Their declared Z steps differ, so Reticle exits **1**. The separate `0.25 µm → 250 nm` control agrees and exits **0**. An ordinary TIFF loses Z information and has unverified plane mapping; the mixed batch retains all three results and exits **2**.
 
-[Reopen the complete worked example](docs/presentation/worked-example.zip) · [Actual native HTML report](docs/presentation/comparison.html) · [JSON receipt](docs/presentation/comparison.json) · [Figure source and limits](docs/presentation/calibration-strip-provenance.md) · [Recheck details](docs/presentation/README.md)
+[Review a report with labels omitted](docs/label-free-review.html) · [Reopen the complete worked example](docs/presentation/worked-example.zip) · [Earlier HTML report](docs/presentation/comparison.html) · [JSON receipt](docs/presentation/comparison.json) · [Figure source and limits](docs/presentation/calibration-strip-provenance.md) · [Recheck details](docs/presentation/README.md)
 
 A fresh receipt recheck detects changed input bytes even when metadata still agrees. This binds an inspected snapshot; it does not prove physical calibration or pixel equality. Saved HTML is a local report, so GitHub displays its source. Download and extract the worked example to open it.
 
-Series names can contain sensitive labels and are not proof of specimen identity. The [original 0.1.0 report](docs/synthetic-comparison.html) and [capture](docs/synthetic-comparison.png) remain historical and unchanged. Current source is `0.1.1.dev0`; the existing setup, series selection, batch and recheck routes follow.
+Use **`--list-series FILE`** to inspect the available series before selecting one. Recorded names can contain sensitive labels and cannot establish specimen identity. The [original 0.1.0 report](docs/synthetic-comparison.html) and [capture](docs/synthetic-comparison.png) remain historical and unchanged. Current source is `0.1.1.dev0`; the existing setup, series selection, batch and recheck routes follow.
 
 ## Run
 
@@ -34,29 +34,35 @@ reticle examples/source.ome.tif examples/unit-equivalent.ome.tif --format html -
 # Exit 0: 0.25 µm and 250 nm describe the same X spacing.
 ```
 
+To inspect the committed synthetic inputs without generating files, use `reticle --list-series docs/presentation/inputs/source.ome.tif`. The listing shows one checked series with 12 × 8 samples on each of three planes, spaced 1.5 µm apart in Z.
+
 Run the commands separately if your shell stops on a nonzero exit. The synthetic fixture generator writes only to `examples/` and refuses to replace an existing generated fixture. The changed export has identical pixels and doubles the recorded Z spacing from 1.5 to 3 µm. The equivalent export records X spacing as 250 nm instead of 0.25 µm. Open `unit-equivalent.html` in a browser; it contains no image pixels, scripts or remote assets. The three-pair example below writes a separate `comparison.html` report.
 
 Exit codes: `0` means required calibration values agree and the supported plane mapping was checked; `1` means a calibration or dimension difference, or missing required calibration; `2` means a file, mapping or input could not be checked. Agreement does not prove instrument accuracy or pixel equality.
 
-## Reproduce the shown report
+## Choose the image series
 
-After generating the fixtures above, compare the three existing pairs:
+List the source and export separately. Indices start at zero in each file. Confirm which images represent the same specimen before comparing them.
+
+```sh
+reticle --list-series raw.ome.tif
+reticle --list-series exported.ome.tif --format json --output series.json
+reticle raw.ome.tif exported.ome.tif --source-series 1 --export-series 0
+```
+
+Each listing reports labels, known dimensions, spacing in micrometres and the mapping check. The JSON inventory includes a file digest and detailed calibration provenance. It is separate from a comparison receipt. An inventory exits 0 when every supported mapping checks out, even if a spacing is absent, and 2 if the file cannot be inspected or any mapping is unverified. Reticle never pairs images by name.
+
+## Review a mixed batch
+
+After generating the fixtures above, compare the three existing pairs in one report.
 
 ```sh
 reticle --manifest examples/pairs.json --progress --format html --output comparison.html
 ```
 
-Open `comparison.html` locally. Optional `--progress` prints pair counts and outcomes to stderr, keeping JSON or HTML output clean. It reports before and after each pair, not progress within a file snapshot. This demonstration exits **2** because the ordinary TIFF pair has unverified plane mapping; its other two results remain in the report. Reusing an existing report path is refused. Choose a new filename to generate another report. The saved example contains no image pixels, JavaScript or remote assets.
+Open `comparison.html` locally. The totals separate agreement, differences and unverified comparisons. Follow a flagged pair link to its actual spacing and open **Compared file identities** for digest details. Optional `--progress` prints pair counts and outcomes to stderr, keeping JSON or HTML output clean. It reports before and after each pair, not progress within a file snapshot. This demonstration exits **2** because the ordinary TIFF pair has unverified plane mapping; its other two results remain in the report. Reusing an existing report path is refused. Choose a new filename to generate another report. The saved example contains no image pixels, JavaScript or remote assets.
 
-## Select the image series
-
-A multi-series file requires an explicit zero-based index. Reticle does not pair images by similar names or assume that matching OME IDs prove their identity.
-
-```sh
-reticle source.ome.tif exported.ome.tif --source-series 1 --export-series 0
-```
-
-For batch work, provide explicit pairs in a JSON manifest. Paths are relative to the manifest:
+List each comparison in a JSON manifest. Paths resolve relative to its directory.
 
 ```json
 [
@@ -69,8 +75,20 @@ For batch work, provide explicit pairs in a JSON manifest. Paths are relative to
 reticle --manifest pairs.json --format json --output calibration.json
 ```
 
+## Make a presentation copy
+
+Keep the complete receipt locally. To generate a copy of the bundled example without file names or series labels, run
+
+```sh
+reticle --manifest docs/presentation/pairs.json --format html --hide-labels --output review.html
+```
+
+The three synthetic pairs yield one agreement, one difference and one unverified comparison. Exit 2 is expected. [The saved HTML](docs/label-free-review.html) is checked byte for byte in the test suite. Open the downloaded file in a browser to follow the review links.
+
+`--hide-labels` applies only to comparison text and HTML. It replaces file names and paths with pair numbers, omits series names, file sizes and digests, and substitutes issue codes for diagnostic details. Series indices, dimensions, calibration values and pair order can still reveal information about the study. Review the copy before sharing it. The terminal can still show local errors and output paths.
+
 Reports never overwrite existing files or input paths. A failed pair is included in the report and does not suppress results from other pairs.
-Each pair has a verdict: verified agreement, differences found, or agreement cannot be established. Display names keep manifest-relative paths so equally named files remain distinguishable. All report formats include recorded series names, which may be sensitive. JSON receipts also contain resolved absolute input paths. Names are descriptive metadata, not proof of specimen identity.
+Each pair has a verdict: verified agreement, differences found, or agreement cannot be established. Display names keep manifest-relative paths so equally named files remain distinguishable. By default comparisons include recorded series names, which may be sensitive. JSON receipts also contain resolved absolute input paths. Names are descriptive metadata, not proof of specimen identity.
 
 ## What is checked
 
@@ -91,16 +109,16 @@ Reticle is a metadata comparison, not a pixel comparison, image registration too
 python -m unittest discover -s tests -v
 ```
 
+The [Chrome check](tests/browser.cjs) renders a synthetic report on the Python 3.14 workflow job. The `reticle-reports` artifact keeps screenshots at 320, 390, 768 and 1440 pixels for seven days for manual review. Automated accessibility checks alone cannot establish compliance.
+
 Synthetic fixtures test metadata changes independently of pixel content. No private microscopy data is included.
 For a release check, build a wheel with `python -m pip wheel --no-deps --wheel-dir dist .`, install it in a fresh virtual environment, and run its `reticle` command from outside this checkout with `PYTHONPATH` unset. Run `python scripts/verify_workflow.py` against the generated examples and check both batch reports and output-file refusal. Local check results and remaining limits belong in the release evidence; a local pass does not stand in for a live CI run.
 
-## License
+## Rechecking a saved JSON report
 
-Reticle is [MIT licensed](LICENSE). Its TIFF reader, [tifffile](https://github.com/cgohlke/tifffile), and XML parser, [defusedxml](https://github.com/tiran/defusedxml), retain their own licenses.
+Comparison receipts include a versioned policy, each selected series index and recorded name, and SHA-256 and byte length for the exact source and export snapshots inspected. Current comparisons use `reticle-metadata-3`. Reticle also accepts earlier policies 1 and 2 from this package version and compares their original fields with a fresh evaluation. A formerly missed page conflict or a value just outside tolerance can invalidate an older finding. Keep the old receipt and create a separate new report for review.
 
-### Rechecking a saved JSON report
-
-JSON reports include a versioned policy, each selected series index and recorded name, and SHA-256 and byte length for the exact source and export snapshots inspected. New reports use policy `reticle-metadata-2`; earlier `reticle-metadata-1` receipts remain recheckable with their original fields. The receipt records absolute input paths; treat reports as potentially sensitive. Run `reticle --recheck calibration.json` from any directory to re-inspect those paths and require the same bytes, selections, policy and comparison. A mismatch, incomplete report, report from another Reticle version, or unreadable input exits 2; a matching report retains its original aggregate status. Only recheck trusted reports: their paths identify files that will be read. Text and HTML are presentation formats and are not replay receipts.
+The receipt records absolute input paths, so treat reports as potentially sensitive. Run `reticle --recheck calibration.json` from any directory to re-inspect those paths and require the same bytes, selections, policy and comparison. A mismatch, incomplete report, report from another Reticle version, or unreadable input exits 2. A matching report retains its original aggregate status. Only recheck reports you trust because Reticle opens the recorded paths. Text and HTML are presentation formats and are not replay receipts.
 
 For byte identity, Reticle copies and hashes each entire input before inspecting its metadata; it does not decode pixels. Each input is limited to 1 GiB, and temporary storage must hold one full input during inspection. A file edited during copying can produce a mixed snapshot: the receipt binds the bytes actually inspected, not a claim that the snapshot existed as an atomic source generation. A later file change is detected on recheck; no protection is claimed against edits after a successful recheck. These checks do not establish pixel equality or physical calibration.
 
@@ -114,3 +132,7 @@ If publication succeeds but stage cleanup fails, the complete report is retained
 and stderr identifies the leftover stage. Abrupt termination can leave a stage;
 keep parent directories stable. Directory durability after power loss and hostile
 directory races are not established.
+
+## License
+
+Reticle is [MIT licensed](LICENSE). Its TIFF reader, [tifffile](https://github.com/cgohlke/tifffile), and XML parser, [defusedxml](https://github.com/tiran/defusedxml), retain their own licenses.

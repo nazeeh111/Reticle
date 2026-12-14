@@ -8,8 +8,10 @@ from pathlib import Path
 from uuid import uuid4
 
 from . import __version__
-from .batch import compare_batch, compare_pair, exit_status, select_series, recheck_report, open_regular
-from .report import html_report, pair_status, text_report
+from .batch import compare_batch, exit_status, inspect_snapshot, open_regular, recheck_report
+from .batch import compare_pair as compare_pair
+from .batch import select_series as select_series
+from .report import hide_labels, html_report, inventory_text, text_report
 
 
 def _read_bytes(path, limit, label):
@@ -44,12 +46,30 @@ def _write_report(path, content):
                 stage.unlink()
             except OSError as error:
                 outcome = f"Report saved at {path}" if published else "Report was not published"
-                print(f"reticle: {outcome}; staging cleanup failed at {stage}: {error}", file=sys.stderr)
+                print(
+                    f"reticle: {outcome}; staging cleanup failed at {stage}: {error}",
+                    file=sys.stderr,
+                )
+
+
+def _load_json(raw):
+    def unique(pairs):
+        record = {}
+        for key, value in pairs:
+            if key in record:
+                raise ValueError("Duplicate JSON field")
+            record[key] = value
+        return record
+
+    try:
+        return json.loads(raw, object_pairs_hook=unique)
+    except RecursionError as error:
+        raise ValueError("JSON nesting exceeds the supported depth") from error
 
 
 def load_manifest(path):
     path = Path(path)
-    pairs = json.loads(_read_bytes(path, 1024 * 1024, "Manifest").decode("utf-8"))
+    pairs = _load_json(_read_bytes(path, 1024 * 1024, "Manifest").decode("utf-8"))
     if not isinstance(pairs, list) or not 1 <= len(pairs) <= 100:
         raise ValueError("Manifest must contain 1–100 source/export pairs")
     result = []
@@ -83,8 +103,9 @@ def load_manifest(path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
+        prog="reticle",
         description="Compare microscopy TIFF calibration metadata, not pixel equality or physical accuracy.",
-        epilog="Exit 0: verified agreement; 1: calibration/dimension difference or required value missing; 2: input or mapping could not be checked. JSON receipts contain absolute input paths. Recheck only trusted reports."
+        epilog="Exit 0: verified agreement; 1: calibration/dimension difference or required value missing; 2: input or mapping could not be checked. JSON receipts contain absolute input paths. Recheck only trusted reports.",
     )
     parser.add_argument("source", nargs="?", help="Source TIFF")
     parser.add_argument("export", nargs="?", help="Export TIFF")
@@ -97,21 +118,57 @@ def main(argv=None):
     parser.add_argument(
         "--output", type=Path, help="Create a new report file; existing files are never overwritten"
     )
-    parser.add_argument("--recheck", type=Path, help="Reinspect paths in a trusted JSON receipt; retain its aggregate exit status")
-    parser.add_argument("--progress", action="store_true", help="Show pair-level progress on stderr")
+    parser.add_argument(
+        "--recheck",
+        type=Path,
+        help="Reinspect paths in a trusted JSON receipt; retain its aggregate exit status",
+    )
+    parser.add_argument(
+        "--list-series",
+        type=Path,
+        metavar="FILE",
+        help="List series indices, dimensions, spacing and mapping checks in text or JSON",
+    )
+    parser.add_argument(
+        "--hide-labels",
+        action="store_true",
+        help="Omit input paths, series names, identifiers and diagnostic details in text/HTML",
+    )
+    parser.add_argument(
+        "--progress", action="store_true", help="Show pair-level progress on stderr"
+    )
     parser.add_argument("--version", action="version", version=__version__)
     args = parser.parse_args(argv)
     try:
+        comparing = (
+            args.source
+            or args.export
+            or args.manifest
+            or args.source_series is not None
+            or args.export_series is not None
+            or args.progress
+            or args.hide_labels
+        )
         if args.recheck:
-            if args.source or args.export or args.manifest or args.source_series is not None or args.export_series is not None or args.output or args.format != "text" or args.progress:
+            if comparing or args.list_series or args.output or args.format != "text":
                 parser.error("--recheck cannot be combined with other inputs or output options")
             receipt_bytes = _read_bytes(args.recheck, 4 * 1024 * 1024, "Receipt")
-            report = json.loads(receipt_bytes)
+            report = _load_json(receipt_bytes)
             recheck_report(report)
             status = exit_status(report)
             print(f"Receipt matches current inputs and policy; aggregate exit {status}.")
             return status
-        if args.manifest:
+        if args.hide_labels and args.format == "json":
+            parser.error(
+                "JSON receipts require original identities. Use --hide-labels with text or HTML."
+            )
+        if args.list_series:
+            if comparing or args.format == "html":
+                parser.error(
+                    "--list-series takes one file with --format text or json, and optional --output"
+                )
+            pairs = []
+        elif args.manifest:
             if (
                 args.source
                 or args.export
@@ -138,27 +195,45 @@ def main(argv=None):
         inputs = [Path(pair[key]).resolve() for pair in pairs for key in ("source", "export")]
         if args.manifest:
             inputs.append(Path(args.manifest).resolve())
+        if args.list_series:
+            inputs.append(args.list_series.resolve())
         if args.output and args.output.resolve() in inputs:
             raise ValueError("Output cannot be an input path")
         if args.output and (args.output.exists() or args.output.is_symlink()):
             raise ValueError("Output already exists; choose a new report path")
+
         def progress(index, total, status):
-            message = "inspecting" if status is None else ("agreement", "differences", "unverified")[status]
+            message = (
+                "inspecting"
+                if status is None
+                else ("agreement", "differences", "unverified")[status]
+            )
             print(f"reticle: pair {index}/{total}: {message}", file=sys.stderr, flush=True)
 
-        report = compare_batch(pairs, progress=progress if args.progress else None)
+        if args.list_series:
+            report, identity = inspect_snapshot(args.list_series)
+            # The parser sees a temporary file. Report the original basename instead.
+            report["basename"] = args.list_series.name
+            report["sha256"] = identity["sha256"]
+            status = 0 if all(s["verified_mapping"] for s in report["series"]) else 2
+            render = inventory_text
+        else:
+            report = compare_batch(pairs, progress=progress if args.progress else None)
+            status = exit_status(report)
+            if args.hide_labels:
+                report = hide_labels(report)
+            render = html_report if args.format == "html" else text_report
+
         if args.format == "json":
             content = json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
-        elif args.format == "html":
-            content = html_report(report)
         else:
-            content = text_report(report)
+            content = render(report)
         if args.output:
             _write_report(args.output, content)
-            print(f"Report written: {args.output}; aggregate exit {exit_status(report)}.", file=sys.stderr)
+            print(f"Report written: {args.output}; aggregate exit {status}.", file=sys.stderr)
         else:
             sys.stdout.write(content)
-        return exit_status(report)
+        return status
     except (ValueError, OSError) as error:
         print(f"reticle: {error}", file=sys.stderr)
         return 2

@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-from decimal import Decimal, InvalidOperation, localcontext
+from decimal import Context, Decimal, InvalidOperation, localcontext
+from fractions import Fraction
 from pathlib import Path
-
-import tifffile
-from defusedxml import ElementTree as ET
 
 OME_NS = "http://www.openmicroscopy.org/Schemas/OME/2016-06"
 MAX_XML_BYTES = 4_000_000
@@ -92,8 +90,7 @@ def _calibration(
     if factor is None:
         issues.append(_issue("unsupported_unit", f"Unsupported {axis} unit {unit!r}", axis=axis))
         return None
-    with localcontext() as context:
-        context.prec = max(50, len(value.as_tuple().digits) + len(factor.as_tuple().digits) + 2)
+    with localcontext(Context(prec=MAX_DECIMAL_TEXT + 12)):
         converted = value * factor
     if not converted.is_finite() or converted <= 0:
         raise ValueError(f"PhysicalSize{axis} cannot be normalized safely")
@@ -118,15 +115,19 @@ def _ome_series(tiff, root) -> tuple[list[dict], list[dict]]:
     images = root.findall(f"{{{OME_NS}}}Image")
     if not images:
         raise ValueError("OME-XML contains no Image elements")
-    ifd_owners: dict[int, int] = {}
+    ranges: list[tuple[int, int, int]] = []
+    ownership_complete = True
     entries_remaining = MAX_TIFFDATA_ELEMENTS
     steps_remaining = MAX_MAPPING_STEPS
     series_list: list[dict] = []
     for index, image in enumerate(images):
         issues: list[dict] = []
-        pixels = image.find(f"{{{OME_NS}}}Pixels")
-        if pixels is None:
+        elements = image.findall(f"{{{OME_NS}}}Pixels")
+        if not elements:
             raise ValueError(f"OME Image {index} contains no Pixels element")
+        if len(elements) > 1:
+            raise ValueError(f"OME Image {index} contains multiple Pixels elements")
+        pixels = elements[0]
         shape = {}
         for axis in "XYZCT":
             size = _nonnegative_int(pixels.get(f"Size{axis}"), f"Image {index} Size{axis}")
@@ -166,6 +167,7 @@ def _ome_series(tiff, root) -> tuple[list[dict], list[dict]]:
         if not tiff_data:
             issues.append(_issue("missing_tiffdata", "OME Pixels contains no TiffData mapping"))
         if len(tiff_data) > entries_remaining:
+            ownership_complete = False
             issues.append(
                 _issue("mapping_too_large", "OME TiffData element count exceeds inspection limit")
             )
@@ -174,12 +176,14 @@ def _ome_series(tiff, root) -> tuple[list[dict], list[dict]]:
             entries_remaining -= len(tiff_data)
         total = shape["Z"] * shape["C"] * shape["T"]
         if total > MAX_MAPPED_PLANES:
+            ownership_complete = False
             issues.append(_issue("mapping_too_large", "OME plane mapping exceeds inspection limit"))
         coords_to_ifd: dict[int, int] = {}
         local_ifds: set[int] = set()
         if total <= MAX_MAPPED_PLANES:
             for entry in tiff_data:
                 if entry.find(f"{{{OME_NS}}}UUID") is not None:
+                    ownership_complete = False
                     issues.append(
                         _issue("external_reference", "External OME file references are unsupported")
                     )
@@ -195,6 +199,7 @@ def _ome_series(tiff, root) -> tuple[list[dict], list[dict]]:
                     for axis in "ZTC"
                 }
                 if any(first[axis] >= shape[axis] for axis in "ZTC"):
+                    ownership_complete = False
                     issues.append(
                         _issue(
                             "mapping_out_of_bounds",
@@ -211,12 +216,17 @@ def _ome_series(tiff, root) -> tuple[list[dict], list[dict]]:
                 # trailing IFDs are expressly ignored by the OME-TIFF spec.
                 if entry.get("PlaneCount") is None and not explicit_ifd:
                     count = min(count, total - start)
+                # A local coordinate conflict cannot stop other images from
+                # needing to know about later IFDs in this same range.
+                if count and ifd < len(tiff.pages):
+                    ranges.append((ifd, min(ifd + count, len(tiff.pages)), index))
                 if count > MAX_MAPPED_PLANES:
                     issues.append(
                         _issue("mapping_too_large", "TiffData PlaneCount exceeds inspection limit")
                     )
                     continue
                 if count > steps_remaining:
+                    ownership_complete = False
                     _append_issue_once(
                         issues,
                         "mapping_too_large",
@@ -233,19 +243,6 @@ def _ome_series(tiff, root) -> tuple[list[dict], list[dict]]:
                                 "mapping_out_of_bounds",
                                 "TiffData refers beyond the OME dimensions or TIFF IFDs",
                             )
-                        )
-                        break
-                    if page_index in ifd_owners:
-                        prior = series_list[ifd_owners[page_index]]
-                        _append_issue_once(
-                            prior["issues"],
-                            "duplicate_mapping",
-                            f"IFD {page_index} is reused by Image {index}",
-                        )
-                        _append_issue_once(
-                            issues,
-                            "duplicate_mapping",
-                            f"IFD {page_index} is reused by Image {index}",
                         )
                         break
                     if coord in coords_to_ifd or page_index in local_ifds:
@@ -278,19 +275,30 @@ def _ome_series(tiff, root) -> tuple[list[dict], list[dict]]:
                     "pixel_type_mismatch",
                     f"OME Pixels Type {pixel_type!r} does not match TIFF IFD {page_index} type {dtype}",
                 )
-        for page_index in local_ifds:
-            ifd_owners[page_index] = index
         series_list.append(
             {
                 "index": index,
                 "name": image.get("Name") or image.get("ID") or f"Image {index}",
                 "shape": shape,
                 "calibration": calibration,
-                "verified_mapping": not any(i["severity"] == "error" for i in issues),
                 "issues": issues,
             }
         )
+    # All half-open claims are bounded by MAX_TIFFDATA_ELEMENTS. A prior
+    # overlapping interval either extends farthest or was already flagged
+    # when it overlapped the farthest one. Adjacent ranges are disjoint.
+    end = owner = 0
+    for start, stop, index in sorted(ranges):
+        if start < end:
+            for affected in (owner, index):
+                _append_issue_once(series_list[affected]["issues"], "duplicate_mapping",
+                                   f"IFD {start} is claimed more than once")
+        if stop > end:
+            end, owner = stop, index
     for series in series_list:
+        if not ownership_complete and len(series_list) > 1:
+            _append_issue_once(series["issues"], "incomplete_ownership",
+                               "Cannot check all OME images for overlapping IFD claims")
         series["verified_mapping"] = not any(i["severity"] == "error" for i in series["issues"])
     return series_list, global_issues
 
@@ -315,8 +323,7 @@ def _resolution_calibration(pages, axis: str, issues: list[dict]) -> dict | None
         numerator, denominator = resolution_tag.value
         numerator = _positive_decimal(str(numerator), tag_name)
         denominator = _positive_decimal(str(denominator), tag_name)
-        with localcontext() as context:
-            context.prec = 50
+        with localcontext(Context(prec=50)):
             values.append(
                 (Decimal(25400) if unit_code == 2 else Decimal(10000)) * denominator / numerator
             )
@@ -383,6 +390,9 @@ def _plain_series(tiff) -> tuple[list[dict], list[dict]]:
 
 def inspect_file(path) -> dict:
     """Inspect TIFF metadata and validate supported plane mappings without decoding pixels."""
+    import tifffile
+    from defusedxml import ElementTree as ET
+
     file_path = Path(path)
     try:
         with tifffile.TiffFile(file_path, _multifile=False) as tiff:
@@ -415,9 +425,19 @@ def inspect_file(path) -> dict:
         raise ValueError(f"Cannot inspect {file_path.name}: {exc}") from exc
 
 
+def _spacing(value: dict) -> Fraction:
+    # TIFF resolution is stored as pixels per unit, a rational. Its reported
+    # normalized decimal can be recurring, so compare the original ratio.
+    if value.get("unit") in ("pixels/inch", "pixels/cm"):
+        length = 25400 if value["unit"] == "pixels/inch" else 10000
+        return length / Fraction(value["value"])
+    return Fraction(value["micrometres"])
+
+
 def compare_series(source_series: dict, export_series: dict) -> dict:
     """Compare declared physical sizes and known dimensions of two selected series."""
     axes = []
+    tolerance = Fraction(RELATIVE_TOLERANCE)
     for axis in "XYZ":
         source = source_series["calibration"].get(axis)
         export = export_series["calibration"].get(axis)
@@ -442,11 +462,11 @@ def compare_series(source_series: dict, export_series: dict) -> dict:
         elif export is None:
             status = "lost"
         else:
-            first = Decimal(source["micrometres"])
-            second = Decimal(export["micrometres"])
+            first = _spacing(source)
+            second = _spacing(export)
             status = (
                 "same"
-                if abs(first - second) <= RELATIVE_TOLERANCE * max(abs(first), abs(second))
+                if abs(first - second) <= tolerance * max(first, second)
                 else "changed"
             )
         axes.append(
