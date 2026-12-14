@@ -40,7 +40,7 @@ Run the commands separately if your shell stops on a nonzero exit. The synthetic
 
 Exit codes: `0` means required calibration values agree and the supported plane mapping was checked; `1` means a calibration or dimension difference, or missing required calibration; `2` means a file, mapping or input could not be checked. Agreement does not prove instrument accuracy or pixel equality.
 
-## Choose the image series
+## Select the image series
 
 List the source and export separately. Indices start at zero in each file. Confirm which images represent the same specimen before comparing them.
 
@@ -51,6 +51,17 @@ reticle raw.ome.tif exported.ome.tif --source-series 1 --export-series 0
 ```
 
 Each listing reports labels, known dimensions, spacing in micrometres and the mapping check. The JSON inventory includes a file digest and detailed calibration provenance. It is separate from a comparison receipt. An inventory exits 0 when every supported mapping checks out, even if a spacing is absent, and 2 if the file cannot be inspected or any mapping is unverified. Reticle never pairs images by name.
+
+## Reproduce the shown report
+
+After [installing Reticle](#run), run these commands separately from the checkout. The [committed manifest](docs/presentation/pairs.json) points to the same synthetic TIFFs used in the figure. The comparison exits **2** because the third pair has unverified plane mapping. Open `review.html` locally. A successful `cmp` prints nothing and confirms that the file matches the [shown report](docs/label-free-review.html) byte for byte.
+
+```sh
+reticle --manifest docs/presentation/pairs.json --format html --hide-labels --output review.html
+cmp review.html docs/label-free-review.html
+```
+
+The [earlier worked example](docs/presentation/README.md#reopen-and-recompute) has its own recorded inputs and replay instructions.
 
 ## Review a mixed batch
 
@@ -77,13 +88,7 @@ reticle --manifest pairs.json --format json --output calibration.json
 
 ## Make a presentation copy
 
-Keep the complete receipt locally. To generate a copy of the bundled example without file names or series labels, run
-
-```sh
-reticle --manifest docs/presentation/pairs.json --format html --hide-labels --output review.html
-```
-
-The three synthetic pairs yield one agreement, one difference and one unverified comparison. Exit 2 is expected. [The saved HTML](docs/label-free-review.html) is checked byte for byte in the test suite. Open the downloaded file in a browser to follow the review links.
+Keep the complete receipt locally. The [reproduction commands](#reproduce-the-shown-report) make a copy without file names or series labels. The three synthetic pairs yield one agreement, one difference and one unverified comparison.
 
 `--hide-labels` applies only to comparison text and HTML. It replaces file names and paths with pair numbers, omits series names, file sizes and digests, and substitutes issue codes for diagnostic details. Series indices, dimensions, calibration values and pair order can still reveal information about the study. Review the copy before sharing it. The terminal can still show local errors and output paths.
 
