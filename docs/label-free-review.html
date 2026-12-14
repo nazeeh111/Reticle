@@ -1,0 +1,74 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Reticle · calibration comparison</title><style>
+:root{color-scheme:light;font:16px/1.5 system-ui,sans-serif;color:#182e35;
+  background:#f6f8f8;--ink:#182e35;--accent:#135e60;--muted:#465d65;--rule:#ccd9dc}
+*{box-sizing:border-box}
+body{max-width:1064px;margin:auto;padding:32px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+header{border-top:4px solid var(--accent);padding-block:20px}
+h1,h2,p{margin:0}
+h1{font-size:32px;line-height:1.15;letter-spacing:-.02em}
+h1 small{font-size:16px;margin-left:12px;font-weight:500;color:var(--muted);letter-spacing:0}
+header p{max-width:76ch;margin-top:12px}
+p,li,dd,dt{font-size:14px}
+a,summary{color:var(--accent);text-underline-offset:3px}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+.summary{display:grid;grid-template-columns:repeat(3,1fr);margin:20px 0 0;
+  padding-block:12px;border-block:1px solid var(--rule)}
+.summary div{display:flex;align-items:baseline;gap:12px}
+.summary dt{color:var(--muted)}
+.summary dd{margin:0;font-size:24px;font-weight:600}
+nav{font-size:14px;margin-top:16px;display:flex;flex-wrap:wrap;gap:8px 16px}
+nav a{padding:4px 0}
+section{background:#fff;border:1px solid var(--rule);border-radius:6px;padding:20px;margin-bottom:16px}
+h2{font-size:18px;margin-bottom:12px;line-height:1.35}
+h2 span,h2 b{color:var(--muted);font-weight:500}
+h2 span{margin-right:12px}
+.verdict{display:inline-block;font-weight:650;margin-bottom:8px}
+.verified,.same{color:var(--accent)}
+.different,.changed,.lost,.error{color:#922f21}
+.unverified,.gained,.unknown{color:#70510b}
+.scroll{overflow:auto;margin-top:12px}
+table{width:100%;border-collapse:collapse;text-align:left;font-size:14px;table-layout:fixed}
+th,td{padding:12px 8px;border-bottom:1px solid var(--rule);vertical-align:top}
+th:first-child{width:21%}
+thead th{font-size:13px;font-weight:550;color:var(--muted);border-top:1px solid var(--rule)}
+tbody th span{display:block;font-size:13px;font-weight:550}
+details{margin-top:16px}
+summary{cursor:pointer;font-weight:550;font-size:14px;width:fit-content;padding-block:4px}
+dt{font-weight:550}
+dd{margin:0 0 12px}
+li{margin-bottom:4px}
+ul{padding-left:18px}
+footer{padding:8px 0;color:var(--muted);font-size:13px}
+@media(max-width:620px){
+  body,section{padding:12px}h1{font-size:26px}h1 small{display:block;margin:4px 0 0}
+  .summary{gap:8px}.summary div{display:block}.summary dt{font-size:12px}
+  .summary dd{font-size:22px}h2{font-size:16px}
+  th,td{padding:10px 4px;font-size:13px}th:first-child{width:25%}
+  summary,nav a{min-height:44px;padding-block:12px}
+}
+@media print{
+  body{background:white;padding:0}nav{display:none}.scroll{overflow:visible}
+  section,tr{break-inside:avoid}summary{display:none}details:not([open]){display:none}
+}
+</style></head>
+<body><header><h1>Reticle <small>Calibration comparison</small></h1>
+<p>“Same” means the recorded values agree after unit conversion. Labels omitted. Series indices, dimensions and sampling values can still identify a study.
+Review the selected indices and confirm specimen identity separately.</p><dl class="summary"><div><dt>Agreement</dt><dd>1</dd></div><div><dt>Differences</dt><dd>1</dd></div><div><dt>Unverified</dt><dd>1</dd></div></dl><nav aria-label="Pairs needing review"><a href="#pair-1">Pair 1 · Differences</a><a href="#pair-3">Pair 3 · Unverified</a></nav></header>
+<main><section id="pair-1" tabindex="-1"><h2><span>01</span> Source 1 <b>→</b> Export 1</h2><p class="verdict different">Differences found</p><p>Series 0 → 0 · Plane mapping checked</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Calibration comparison 1">
+<table><thead><tr><th scope="col">Axis</th><th scope="col">Source spacing</th>
+<th scope="col">Export spacing</th></tr></thead><tbody><tr><th scope="row">X<span class="same">same</span></th><td>0.25 µm · OME PhysicalSize</td><td>0.25 µm · OME PhysicalSize</td></tr><tr><th scope="row">Y<span class="same">same</span></th><td>0.25 µm · OME PhysicalSize</td><td>0.25 µm · OME PhysicalSize</td></tr><tr><th scope="row">Z<span class="changed">changed</span></th><td>1.5 µm · OME PhysicalSize</td><td>3.0 µm · OME PhysicalSize</td></tr></tbody></table></div>
+</section><section id="pair-2" tabindex="-1"><h2><span>02</span> Source 2 <b>→</b> Export 2</h2><p class="verdict verified">Verified agreement</p><p>Series 0 → 0 · Plane mapping checked</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Calibration comparison 2">
+<table><thead><tr><th scope="col">Axis</th><th scope="col">Source spacing</th>
+<th scope="col">Export spacing</th></tr></thead><tbody><tr><th scope="row">X<span class="same">same</span></th><td>0.25 µm · OME PhysicalSize</td><td>250 nm (0.250 µm) · OME PhysicalSize</td></tr><tr><th scope="row">Y<span class="same">same</span></th><td>0.25 µm · OME PhysicalSize</td><td>0.25 µm · OME PhysicalSize</td></tr><tr><th scope="row">Z<span class="same">same</span></th><td>1.5 µm · OME PhysicalSize</td><td>1.5 µm · OME PhysicalSize</td></tr></tbody></table></div>
+</section><section id="pair-3" tabindex="-1"><h2><span>03</span> Source 3 <b>→</b> Export 3</h2><p class="verdict unverified">Cannot establish agreement</p><p>Series 0 → 0 · Plane mapping unverified</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Calibration comparison 3">
+<table><thead><tr><th scope="col">Axis</th><th scope="col">Source spacing</th>
+<th scope="col">Export spacing</th></tr></thead><tbody><tr><th scope="row">X<span class="same">same</span></th><td>0.25 µm · OME PhysicalSize</td><td>40000/1 pixels/cm (0.25 µm) · TIFF XResolution/ResolutionUnit</td></tr><tr><th scope="row">Y<span class="same">same</span></th><td>0.25 µm · OME PhysicalSize</td><td>40000/1 pixels/cm (0.25 µm) · TIFF YResolution/ResolutionUnit</td></tr><tr><th scope="row">Z<span class="lost">lost</span></th><td>1.5 µm · OME PhysicalSize</td><td>Not recorded</td></tr></tbody></table></div>
+<ul><li>unlabeled_pages</li><li>unverified_comparison</li></ul></section></main>
+<footer>Reticle 0.1.1.dev0 · Metadata only. Pixel equality and instrument accuracy are not checked.</footer>
+</body></html>

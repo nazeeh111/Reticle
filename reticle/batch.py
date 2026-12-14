@@ -10,15 +10,19 @@ from . import __version__
 from .core import compare_series, inspect_file
 from .report import pair_status
 
-POLICY = "reticle-metadata-2"
+POLICY = "reticle-metadata-3"
+PRIOR_POLICY = "reticle-metadata-2"
 LEGACY_POLICY = "reticle-metadata-1"
 MAX_INPUT_BYTES = 1024 * 1024 * 1024
+
 
 def select_series(document, index, label):
     series = document["series"]
     if index is None:
         if len(series) != 1:
-            raise ValueError(f"{label} contains {len(series)} series; select one explicitly")
+            raise ValueError(
+                f"{label} contains {len(series)} series; select one explicitly after --list-series FILE"
+            )
         return series[0]
     if type(index) is not int or index < 0 or index >= len(series):
         raise ValueError(f"{label} series index {index!r} is out of range")
@@ -32,8 +36,8 @@ def compare_pair(pair):
     }
     try:
         source, source_id = inspect_snapshot(pair["source"])
-        exported, export_id = inspect_snapshot(pair["export"])
         s = select_series(source, pair.get("source_series"), "Source")
+        exported, export_id = inspect_snapshot(pair["export"])
         x = select_series(exported, pair.get("export_series"), "Export")
         comparison = compare_series(s, x)
         issues = []
@@ -43,10 +47,13 @@ def compare_pair(pair):
             if issue not in issues:
                 issues.append(issue)
         result.update(
-            source_series=s["index"], export_series=x["index"],
-            source_series_name=s["name"], export_series_name=x["name"],
-            comparison=comparison, issues=issues,
-            receipt={"source": source_id, "export": export_id}
+            source_series=s["index"],
+            export_series=x["index"],
+            source_series_name=s["name"],
+            export_series_name=x["name"],
+            comparison=comparison,
+            issues=issues,
+            receipt={"source": source_id, "export": export_id},
         )
     except (ValueError, OSError) as error:
         message = "Cannot read input" if isinstance(error, OSError) else str(error)
@@ -65,8 +72,6 @@ def compare_pair(pair):
 
 def exit_status(report):
     return max((pair_status(pair) for pair in report["pairs"]), default=0)
-
-
 
 
 def open_regular(path, limit, label):
@@ -102,7 +107,10 @@ def inspect_snapshot(path):
     original = Path(path).resolve()
     digest = hashlib.sha256()
     size = 0
-    with open_regular(original, MAX_INPUT_BYTES, "Input") as source, tempfile.TemporaryDirectory(prefix="reticle-") as directory:
+    with (
+        open_regular(original, MAX_INPUT_BYTES, "Input") as source,
+        tempfile.TemporaryDirectory(prefix="reticle-") as directory,
+    ):
         snapshot = Path(directory) / "input.tif"
         with snapshot.open("xb") as out:
             while chunk := source.read(1024 * 1024):
@@ -130,17 +138,28 @@ def compare_batch(pairs, progress=None):
 
 
 def recheck_report(report):
-    if not isinstance(report, dict) or report.get("version") != __version__ or report.get("receipt_policy") not in (POLICY, LEGACY_POLICY):
+    if (
+        not isinstance(report, dict)
+        or report.get("version") != __version__
+        or report.get("receipt_policy") not in (POLICY, PRIOR_POLICY, LEGACY_POLICY)
+    ):
         raise ValueError("Unsupported or missing receipt policy")
     pairs = report.get("pairs")
     if not isinstance(pairs, list) or not 1 <= len(pairs) <= 100:
         raise ValueError("Invalid receipt pairs")
-    for saved in pairs:
+    if set(report) != {"version", "receipt_policy", "pairs"}:
+        raise ValueError("Unexpected receipt fields")
+    for index, saved in enumerate(pairs, 1):
         try:
             receipt = saved["receipt"]
-            pair = {"source": receipt["source"]["path"], "export": receipt["export"]["path"],
-                    "source_series": saved["source_series"], "export_series": saved["export_series"],
-                    "display_source": saved["source"], "display_export": saved["export"]}
+            pair = {
+                "source": receipt["source"]["path"],
+                "export": receipt["export"]["path"],
+                "source_series": saved["source_series"],
+                "export_series": saved["export_series"],
+                "display_source": saved["source"],
+                "display_export": saved["export"],
+            }
             current = compare_pair(pair)
             # Receipts produced before series names were included remain valid.
             # All original fields are still compared, including byte identities.
@@ -151,6 +170,12 @@ def recheck_report(report):
                 for key in names:
                     current.pop(key, None)
             if not json_equal(current, saved):
-                raise ValueError("Receipt differs from current inputs or comparison")
+                if "error" in current:
+                    reason = "input or series cannot be checked"
+                elif not json_equal(current["receipt"], receipt):
+                    reason = "source or export snapshot changed"
+                else:
+                    reason = "metadata findings or selection changed"
+                raise ValueError(f"Receipt differs at pair {index}. The {reason}.")
         except (KeyError, TypeError, AttributeError) as exc:
-            raise ValueError("Invalid or incomplete receipt") from exc
+            raise ValueError(f"Invalid or incomplete receipt at pair {index}") from exc

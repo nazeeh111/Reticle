@@ -27,3 +27,27 @@ jobs:
           python scripts/verify_workflow.py
       - name: Build wheel
         run: python -m pip wheel --no-deps --wheel-dir dist .
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        if: matrix.python == '3.14'
+        with:
+          node-version: '24'
+      - name: Inspect the generated comparison in Chrome
+        if: matrix.python == '3.14'
+        run: |
+          mkdir -p reports
+          status=0
+          reticle --manifest examples/pairs.json --format html --output reports/comparison.html || status=$?
+          test "$status" = 2
+          npm install --prefix "$RUNNER_TEMP/browser" --no-save --ignore-scripts playwright-core@1.65.0 axe-core@4.12.1
+          python -m http.server 4796 --bind 127.0.0.1 --directory reports &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:4796/comparison.html -o /dev/null
+          NODE_PATH="$RUNNER_TEMP/browser/node_modules" node tests/browser.cjs
+      - name: Keep synthetic report screenshots for review
+        if: always() && matrix.python == '3.14'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reticle-reports
+          path: reports/screens/*.png
+          retention-days: 7
